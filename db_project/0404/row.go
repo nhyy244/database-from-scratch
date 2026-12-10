@@ -47,7 +47,28 @@ func (row Row) EncodeVal(schema *Schema) (val []byte) {
 
 var ErrOutOfRange = errors.New("out of range")
 
-func (row Row) DecodeKey(schema *Schema, key []byte) (err error)
+func (row Row) DecodeKey(schema *Schema, key []byte) (err error) {
+	if len(key) < len(schema.Table)+1 {
+		return ErrOutOfRange
+	}
+	if string(key[:len(schema.Table)+1]) != schema.Table+"\x00" {
+		return ErrOutOfRange
+	}
+	key = key[len(schema.Table)+1:]
+
+	check(len(row) == len(schema.Cols))
+	for _, idx := range schema.PKey {
+		row[idx] = Cell{Type: schema.Cols[idx].Type}
+		if key, err = row[idx].DecodeKey(key); err != nil {
+			return err
+		}
+	}
+
+	if len(key) != 0 {
+		return errors.New("trailing garbage")
+	}
+	return nil
+}
 
 func (row Row) DecodeVal(schema *Schema, val []byte) (err error) {
 	check(len(row) == len(schema.Cols))

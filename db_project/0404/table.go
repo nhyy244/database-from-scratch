@@ -60,7 +60,21 @@ type RowIterator struct {
 	row    Row
 }
 
-func decodeKVIter(schema *Schema, iter *KVIterator, row Row) (bool, error)
+func decodeKVIter(schema *Schema, iter *KVIterator, row Row) (bool, error) {
+	if !iter.Valid() {
+		return false, nil
+	}
+	err := row.DecodeKey(schema, iter.Key())
+	if err == ErrOutOfRange {
+		return false, nil // walked past the end of this table's keys
+	} else if err != nil {
+		return false, err
+	}
+	if err = row.DecodeVal(schema, iter.Val()); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
 func (iter *RowIterator) Valid() bool {
 	return iter.valid
@@ -79,7 +93,18 @@ func (iter *RowIterator) Next() (err error) {
 	return err
 }
 
-func (db *DB) Seek(schema *Schema, row Row) (*RowIterator, error)
+func (db *DB) Seek(schema *Schema, row Row) (*RowIterator, error) {
+	key := row.EncodeKey(schema)
+	iter, err := db.KV.Seek(key)
+	if err != nil {
+		return nil, err
+	}
+	out := &RowIterator{schema: schema, iter: iter, row: schema.NewRow()}
+	if out.valid, err = decodeKVIter(schema, iter, out.row); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 type SQLResult struct {
 	Updated int

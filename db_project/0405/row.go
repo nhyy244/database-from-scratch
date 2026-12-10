@@ -22,9 +22,28 @@ func (schema *Schema) NewRow() Row {
 	return make(Row, len(schema.Cols))
 }
 
-func (row Row) EncodeKey(schema *Schema) []byte
+func (row Row) EncodeKey(schema *Schema) []byte {
+	key := append([]byte(schema.Table), 0x00)
+	for _, idx := range schema.PKey {
+		cell := row[idx]
+		key = append(key, byte(cell.Type)) 
+		key = cell.EncodeKey(key)
+	}
+	return append(key, 0x00) 
+}
 
-func EncodeKeyPrefix(schema *Schema, prefix []Cell, positive bool) []byte
+func EncodeKeyPrefix(schema *Schema, prefix []Cell, positive bool) []byte {
+	key := append([]byte(schema.Table), 0x00)
+	for i := range prefix {
+		cell := &prefix[i]
+		key = append(key, byte(cell.Type))
+		key = cell.EncodeKey(key)
+	}
+	if positive {
+		key = append(key, 0xff)
+	} 
+	return key
+}
 
 func (row Row) EncodeVal(schema *Schema) (val []byte) {
 	check(len(row) == len(schema.Cols))

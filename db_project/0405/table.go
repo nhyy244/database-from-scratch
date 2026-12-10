@@ -112,7 +112,28 @@ type RangeReq struct {
 	Stop     []Cell
 }
 
-func (db *DB) Range(schema *Schema, req *RangeReq) (*RowIterator, error)
+func suffixPositive(op ExprOp) bool {
+	return op == OP_LE || op == OP_GT
+}
+
+func isDescending(startCmp ExprOp) bool {
+	return startCmp == OP_LE || startCmp == OP_LT
+}
+
+func (db *DB) Range(schema *Schema, req *RangeReq) (*RowIterator, error) {
+	start := EncodeKeyPrefix(schema, req.Start, suffixPositive(req.StartCmp))
+	stop := EncodeKeyPrefix(schema, req.Stop, suffixPositive(req.StopCmp))
+	desc := isDescending(req.StartCmp)
+	iter, err := db.KV.Range(start, stop, desc)
+	if err != nil {
+		return nil, err
+	}
+	out := &RowIterator{schema: schema, iter: iter, row: schema.NewRow()}
+	if out.valid, err = decodeKVIter(schema, iter, out.row); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 type SQLResult struct {
 	Updated int

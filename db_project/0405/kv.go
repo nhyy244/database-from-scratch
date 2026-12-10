@@ -183,6 +183,17 @@ func (iter *RangedKVIter) Next() error {
 	}
 }
 
-func (kv *KV) Range(start, stop []byte, desc bool) (*RangedKVIter, error)
+func (kv *KV) Range(start, stop []byte, desc bool) (*RangedKVIter, error) {
+	iter, err := kv.Seek(start)
+	if err != nil {
+		return nil, err
+	}
+	if desc && (!iter.Valid() || bytes.Compare(iter.Key(), start) > 0) {
+		if err = iter.Prev(); err != nil {
+			return nil, err
+		}
+	}
+	return &RangedKVIter{iter: *iter, stop: stop, desc: desc}, nil
+}
 
 // QzBQWVJJOUhU https://trialofcode.org/

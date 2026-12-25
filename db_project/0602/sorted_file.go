@@ -1,7 +1,9 @@
 package db0602
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"os"
 )
 
@@ -123,8 +125,53 @@ func (file *SortedFile) Iter() (SortedKVIter, error) {
 	return iter, nil
 }
 
-func (file *SortedFile) index(pos int) (key []byte, val []byte, err error)
+func (file *SortedFile) index(pos int) (key []byte, val []byte, err error) {
+	var buf [8]byte
+	if _, err = file.fp.ReadAt(buf[:], int64(8+8*pos)); err != nil {
+		return nil, nil, err
+	}
+	// KV offset
+	offset := int64(binary.LittleEndian.Uint64(buf[:]))
+	if int64(8+8*file.nkeys) > offset {
+		return nil, nil, errors.New("corrupted file")
+	}
+	// read KV
+	if _, err = file.fp.ReadAt(buf[:], offset); err != nil {
+		return nil, nil, err
+	}
+	keyLen := binary.LittleEndian.Uint32(buf[:4])
+	key = make([]byte, keyLen)
+	valLen := binary.LittleEndian.Uint32(buf[4:])
+	val = make([]byte, valLen)
 
-func (file *SortedFile) Seek(key []byte) (SortedKVIter, error)
+	if _, err = file.fp.ReadAt(key[:], offset+8); err != nil {
+		return nil, nil, err
+	}
+	if _, err = file.fp.ReadAt(val[:], offset+8+int64(keyLen)); err != nil {
+		return nil, nil, err
+	}
+
+	return key, val, nil
+}
+func (file *SortedFile) Seek(key []byte) (SortedKVIter, error) {
+	lo, hi := 0, file.nkeys
+	for lo < hi {
+		mid := (lo + hi) / 2
+		midKey, _, err := file.index(mid)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Compare(midKey, key) < 0 {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	iter := &SortedFileIter{file: file, pos: lo}
+	if err := iter.loadCurrent(); err != nil {
+		return nil, err
+	}
+	return iter, nil
+}
 
 // QzBQWVJJOUhU https://trialofcode.org/

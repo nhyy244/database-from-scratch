@@ -82,8 +82,29 @@ func (arr *SortedArray) Get(key []byte) (val []byte, ok bool, err error) {
 	return nil, false, nil
 }
 
-func (arr *SortedArray) Set(key []byte, val []byte) (updated bool, err error)
+func (arr *SortedArray) Set(key []byte, val []byte) (updated bool, err error) {
+	idx, ok := slices.BinarySearchFunc(arr.keys, key, bytes.Compare)
+	updated = !ok || !bytes.Equal(arr.vals[idx], val)
+	if !updated {
+		return false, nil
+	}
+	if ok {
+		arr.vals[idx] = val
+	} else {
+		arr.keys = slices.Insert(arr.keys, idx, key)
+		arr.vals = slices.Insert(arr.vals, idx, val)
+	}
+	return true, nil
+}
 
-func (arr *SortedArray) Del(key []byte) (deleted bool, err error)
+func (arr *SortedArray) Del(key []byte) (deleted bool, err error) {
+	idx, ok := slices.BinarySearchFunc(arr.keys, key, bytes.Compare)
+	if !ok {
+		return false, nil
+	}
+	arr.keys = slices.Delete(arr.keys, idx, idx+1)
+	arr.vals = slices.Delete(arr.vals, idx, idx+1)
+	return true, nil
+}
 
 // QzBQWVJJOUhU https://trialofcode.org/

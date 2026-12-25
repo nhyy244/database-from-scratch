@@ -57,13 +57,47 @@ const (
 	ModeUpdate UpdateMode = 2 // update existing
 )
 
-func (kv *KV) SetEx(key []byte, val []byte, mode UpdateMode) (updated bool, err error)
+func (kv *KV) SetEx(key []byte, val []byte, mode UpdateMode) (updated bool, err error) {
+	oldVal, exist, err := kv.Get(key)
+	if err != nil {
+		return false, err
+	}
+
+	switch mode {
+	case ModeUpsert:
+		updated = !exist || !bytes.Equal(oldVal, val)
+	case ModeInsert:
+		updated = !exist
+	case ModeUpdate:
+		updated = exist && !bytes.Equal(oldVal, val)
+	default:
+		panic("unreachable")
+	}
+	if updated {
+		if err = kv.log.Write(&Entry{key: key, val: val}); err != nil {
+			return false, err
+		}
+		_, err = kv.mem.Set(key, val)
+		check(err == nil)
+	}
+	return updated, nil
+}
 
 func (kv *KV) Set(key []byte, val []byte) (updated bool, err error) {
 	return kv.SetEx(key, val, ModeUpsert)
 }
 
-func (kv *KV) Del(key []byte) (deleted bool, err error)
+func (kv *KV) Del(key []byte) (deleted bool, err error) {
+	if _, exist, err := kv.Get(key); err != nil || !exist {
+		return false, err
+	}
+	if err = kv.log.Write(&Entry{key: key, deleted: true}); err != nil {
+		return false, err
+	}
+	_, err = kv.mem.Del(key)
+	check(err == nil)
+	return true, nil
+}
 
 func (kv *KV) Seek(key []byte) (SortedKVIter, error) {
 	return kv.mem.Seek(key)

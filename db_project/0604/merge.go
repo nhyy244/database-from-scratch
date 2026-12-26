@@ -4,7 +4,15 @@ import "bytes"
 
 type MergedSortedKV []SortedKV
 
-func (m MergedSortedKV) Iter() (iter SortedKVIter, err error)
+func (m MergedSortedKV) Iter() (iter SortedKVIter, err error) {
+	levels := make([]SortedKVIter, len(m))
+	for i, sub := range m {
+		if levels[i], err = sub.Iter(); err != nil {
+			return nil, err
+		}
+	}
+	return &MergedSortedKVIter{levels, levelsLowest(levels)}, nil
+}
 
 type MergedSortedKVIter struct {
 	levels []SortedKVIter

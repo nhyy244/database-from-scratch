@@ -2,6 +2,8 @@ package db0605
 
 import (
 	"bytes"
+	"os"
+	"path"
 	"slices"
 )
 
@@ -127,7 +129,13 @@ func (kv *KV) Del(key []byte) (deleted bool, err error) {
 	return true, nil
 }
 
-func (kv *KV) Seek(key []byte) (SortedKVIter, error)
+func (kv *KV) Seek(key []byte) (SortedKVIter, error) {
+	iter, err := MergedSortedKV{&kv.mem, &kv.main}.Seek(key)
+	if err != nil {
+		return nil, err
+	}
+	return filterDeleted(iter)
+}
 
 func filterDeleted(iter SortedKVIter) (SortedKVIter, error) {
 	for iter.Valid() && iter.Deleted() {
@@ -211,6 +219,34 @@ func (kv *KV) Range(start, stop []byte, desc bool) (*RangedKVIter, error) {
 	return &RangedKVIter{iter: iter, stop: stop, desc: desc}, nil
 }
 
-func (kv *KV) Compact() error
+func (kv *KV) Compact() error {
+	check(kv.main.FileName != "")
+	fp, err := os.CreateTemp(path.Dir(kv.main.FileName), "tmp_sstable")
+	if err != nil {
+		return err
+	}
+	filename := fp.Name()
+	_ = fp.Close()
+	defer os.Remove(filename)
+
+	file := SortedFile{FileName: filename}
+	m := MergedSortedKV{&kv.mem, &kv.main}
+	if err := file.CreateFromSorted(m); err != nil {
+		return err
+	}
+
+	_ = kv.main.Close()
+	_ = file.Close()
+	if err := renameSync(file.FileName, kv.main.FileName); err != nil {
+		_ = kv.main.Open()
+		return err
+	}
+	if err = kv.main.Open(); err != nil {
+		return err
+	}
+
+	kv.mem.Clear()
+	return kv.log.Truncate()
+}
 
 // QzBQWVJJOUhU https://trialofcode.org/

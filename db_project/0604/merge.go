@@ -1,5 +1,7 @@
 package db0604
 
+import "bytes"
+
 type MergedSortedKV []SortedKV
 
 func (m MergedSortedKV) Iter() (iter SortedKVIter, err error)
@@ -18,9 +20,56 @@ func (iter *MergedSortedKVIter) Key() []byte {
 func (iter *MergedSortedKVIter) Val() []byte {
 	return iter.levels[iter.which].Val()
 }
+func (iter *MergedSortedKVIter) Next() error {
+	cur := ([]byte)(nil)
+	if iter.Valid() {
+		cur = iter.Key()
+	}
+	for _, sub := range iter.levels {
+		if !sub.Valid() || bytes.Compare(cur, sub.Key()) >= 0 {
+			if err := sub.Next(); err != nil {
+				return err
+			}
+		}
+	}
+	iter.which = levelsLowest(iter.levels)
+	return nil
+}
+func (iter *MergedSortedKVIter) Prev() error {
+	cur := ([]byte)(nil)
+	if iter.Valid() {
+		cur = iter.Key()
+	}
+	for _, sub := range iter.levels {
+		if !sub.Valid() || bytes.Compare(cur, sub.Key()) <= 0 {
+			if err := sub.Prev(); err != nil {
+				return err
+			}
+		}
+	}
+	iter.which = levelsHighest(iter.levels)
+	return nil
+}
+func levelsLowest(levels []SortedKVIter) int {
+	win := -1
+	winKey := []byte(nil)
+	for i, sub := range levels {
+		if sub.Valid() && (win < 0 || bytes.Compare(winKey, sub.Key()) > 0) {
+			win, winKey = i, sub.Key()
+		}
+	}
+	return win
+}
 
-func (iter *MergedSortedKVIter) Next() error
-
-func (iter *MergedSortedKVIter) Prev() error
+func levelsHighest(levels []SortedKVIter) int {
+	win := -1
+	winKey := []byte(nil)
+	for i, sub := range levels {
+		if sub.Valid() && (win < 0 || bytes.Compare(winKey, sub.Key()) < 0) {
+			win, winKey = i, sub.Key()
+		}
+	}
+	return win
+}
 
 // QzBQWVJJOUhU https://trialofcode.org/

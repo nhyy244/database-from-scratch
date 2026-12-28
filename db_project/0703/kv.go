@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 )
 
 type KVOptions struct {
@@ -165,7 +166,18 @@ func (kv *KV) Del(key []byte) (deleted bool, err error) {
 	return true, nil
 }
 
-func (kv *KV) Seek(key []byte) (SortedKVIter, error)
+func (kv *KV) Seek(key []byte) (SortedKVIter, error) {
+	//MemTable -> SSTable_1->...->SSTable_n
+	m := MergedSortedKV{&kv.mem}
+	for i := range kv.main {
+		m = append(m, &kv.main[i])
+	}
+	iter, err := m.Seek(key)
+	if err != nil {
+		return nil, err
+	}
+	return filterDeleted(iter)
+}
 
 func filterDeleted(iter SortedKVIter) (SortedKVIter, error) {
 	for iter.Valid() && iter.Deleted() {
@@ -249,6 +261,30 @@ func (kv *KV) Range(start, stop []byte, desc bool) (*RangedKVIter, error) {
 	return &RangedKVIter{iter: iter, stop: stop, desc: desc}, nil
 }
 
-func (kv *KV) Compact() error
+func (kv *KV) Compact() error {
+	// 1. flush mem (tombstones included) into a new SSTable
+	version := kv.version + 1
+	name := "sstable_" + strconv.FormatUint(version, 10)
+	file := SortedFile{FileName: path.Join(kv.Options.Dirpath, name)}
+	if err := file.CreateFromSorted(&kv.mem); err != nil {
+		_ = os.Remove(file.FileName)
+		return err
+	}
+
+	// 2. commit point: add it to the front of the SSTable list
+	sstables := slices.Insert(slices.Clone(kv.meta.Get().SSTables), 0, name)
+	if err := kv.meta.Set(KVMetaData{Version: version, SSTables: sstables}); err != nil {
+		_ = file.Close()
+		_ = os.Remove(file.FileName)
+		return err
+	}
+	kv.version = version
+	kv.main = slices.Insert(kv.main, 0, file)
+	kv.MultiClosers = append(kv.MultiClosers, &file)
+
+	// 3. the data is in the SSTable now, so the log can be emptied
+	kv.mem.Clear()
+	return kv.log.Truncate()
+}
 
 // QzBQWVJJOUhU https://trialofcode.org/

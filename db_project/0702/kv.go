@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 )
 
 type KVOptions struct {
@@ -253,6 +254,38 @@ func (kv *KV) Range(start, stop []byte, desc bool) (*RangedKVIter, error) {
 	return &RangedKVIter{iter: iter, stop: stop, desc: desc}, nil
 }
 
-func (kv *KV) Compact() error
+func (kv *KV) Compact() error {
+	// 1. write the merged data to a new SSTable; the old one stays untouched
+	version := kv.version + 1
+	name := "sstable_" + strconv.FormatUint(version, 10)
+	file := SortedFile{FileName: path.Join(kv.Options.Dirpath, name)}
+	m := MergedSortedKV{&kv.mem, &kv.main}
+	if err := file.CreateFromSorted(m); err != nil {
+		_ = os.Remove(file.FileName)
+		return err
+	}
+
+	// 2. commit point: point the metadata at the new SSTable
+	if err := kv.meta.Set(KVMetaData{Version: version, SSTable: name}); err != nil {
+		_ = file.Close()
+		_ = os.Remove(file.FileName)
+		return err
+	}
+	kv.version = version
+
+	// 3. swap in the new SSTable and drop the old one
+	old := kv.main
+	kv.main = file
+	if old.FileName == "" {
+		kv.MultiClosers = append(kv.MultiClosers, &kv.main) // first SSTable
+	} else {
+		_ = old.Close()
+		_ = os.Remove(old.FileName)
+	}
+
+	// 4. the data is in the SSTable now, so the log can be emptied
+	kv.mem.Clear()
+	return kv.log.Truncate()
+}
 
 // QzBQWVJJOUhU https://trialofcode.org/

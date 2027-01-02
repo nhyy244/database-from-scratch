@@ -287,7 +287,12 @@ func (kv *KV) Compact() error {
 	return nil
 }
 
-func (kv *KV) shouldMerge(idx int) bool
+// merge a level into the next one unless the next one is big enough
+func (kv *KV) shouldMerge(idx int) bool {
+	cur := float32(kv.main[idx].EstimatedSize())
+	next := float32(kv.main[idx+1].EstimatedSize())
+	return next < cur*kv.Options.GrowthFactor
+}
 
 func (kv *KV) compactLog() error {
 	kv.version++
@@ -317,7 +322,40 @@ func (kv *KV) compactLog() error {
 	return kv.log.Truncate()
 }
 
-func (kv *KV) compactSSTable(level int) error
+// merge main[level] (newer) and main[level+1] (older) into one SSTable
+func (kv *KV) compactSSTable(level int) error {
+	older, newer := kv.main[level+1], kv.main[level]
+	kv.version++
+	sstable := fmt.Sprintf("sstable_%d", kv.version)
+	filename := path.Join(kv.Options.Dirpath, sstable)
+
+	// tombstones are only needed while an older level might hold the key
+	m := SortedKV(MergedSortedKV{&newer, &older})
+	if level+2 == len(kv.main) {
+		m = NoDeletedSortedKV{m}
+	}
+	file := SortedFile{FileName: filename}
+	if err := file.CreateFromSorted(m); err != nil {
+		_ = os.Remove(filename)
+		return err
+	}
+
+	meta := kv.meta.Get()
+	meta.Version = kv.version
+	meta.SSTables = slices.Replace(slices.Clone(meta.SSTables), level, level+2, sstable)
+	if err := kv.meta.Set(meta); err != nil {
+		_ = file.Close()
+		_ = os.Remove(filename)
+		return err
+	}
+
+	// the old files are closed later by kv.Close()
+	_ = os.Remove(newer.FileName)
+	_ = os.Remove(older.FileName)
+	kv.main = slices.Replace(kv.main, level, level+2, file)
+	kv.MultiClosers = append(kv.MultiClosers, &file)
+	return nil
+}
 
 type NoDeletedSortedKV struct {
 	SortedKV
